@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -26,18 +25,8 @@ func doShutdown(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	currentOS := runtime.GOOS
 	var cmd *exec.Cmd
-
-	if currentOS == "windows" {
-		cmd = exec.Command("shutdown", "-s", "-t", "0")
-	} else if currentOS == "linux" || currentOS == "darwin" {
-		cmd = exec.Command("shutdown", "now")
-	} else {
-		fmt.Println("Unsupported OS: " + currentOS)
-		http.Error(w, "Unsupported OS: "+currentOS, http.StatusInternalServerError)
-		return
-	}
+	cmd = exec.Command("shutdown", "-s", "-t", "0")
 	err := cmd.Run()
 	if err != nil {
 		fmt.Fprintf(w, "Error shutting down: %v", err)
@@ -106,69 +95,54 @@ func doBackground(w http.ResponseWriter, r *http.Request) {
 
 	io.Copy(dst, file)
 	// w.Write([]byte("File uploaded Successfully..."))
-	currentOS := runtime.GOOS
 	var cmd *exec.Cmd
 	absolutePath, err := filepath.Abs(dstPath)
 	if err != nil {
 		http.Error(w, "Error Can't Research to Path File ", http.StatusInternalServerError)
 	}
 
-	if currentOS == "windows" {
-		fmt.Println("OS is Windows")
-		dst.Sync()
-		dst.Close()
-		normalizedPath := filepath.ToSlash(absolutePath)
-		fmt.Printf("Normalized Path: %s\n", normalizedPath)
-		psScript := fmt.Sprintf(`$ErrorActionPreference = "Stop"
-			$wallpaperPath = "%s"
+	fmt.Println("OS is Windows")
+	dst.Sync()
+	dst.Close()
+	normalizedPath := filepath.ToSlash(absolutePath)
+	fmt.Printf("Normalized Path: %s\n", normalizedPath)
+	psScript := fmt.Sprintf(`$ErrorActionPreference = "Stop"
+		$wallpaperPath = "%s"
 
-			if (-not (Test-Path $wallpaperPath)) {
-				Write-Host "Error: File not found: $wallpaperPath"
-				exit 2
+		if (-not (Test-Path $wallpaperPath)) {
+			Write-Host "Error: File not found: $wallpaperPath"
+			exit 2
+		}
+
+		$code = @'
+		using System;
+		using System.Runtime.InteropServices;
+		public class Win32 {
+			[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+			public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+			[DllImport("kernel32.dll")]
+			public static extern int GetLastError();
+		}
+		'@
+
+		try {
+			Add-Type -TypeDefinition $code -ErrorAction Stop
+			$result = [Win32]::SystemParametersInfo(20, 0, $wallpaperPath, 3)
+			
+			if ($result -eq 0) {
+				$errCode = [Win32]::GetLastError()
+				Write-Host "SystemParametersInfo failed. Error Code: $errCode"
+				exit $errCode
 			}
+			
+			Write-Host "Success: Wallpaper changed to $wallpaperPath"
+			exit 0
+		} catch {
+			Write-Host "PowerShell Error: $($_.Exception.Message)"
+			exit 1
+		}`, normalizedPath)
 
-			$code = @'
-			using System;
-			using System.Runtime.InteropServices;
-			public class Win32 {
-				[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-				public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
-				[DllImport("kernel32.dll")]
-				public static extern int GetLastError();
-			}
-			'@
-
-			try {
-				Add-Type -TypeDefinition $code -ErrorAction Stop
-				$result = [Win32]::SystemParametersInfo(20, 0, $wallpaperPath, 3)
-				
-				if ($result -eq 0) {
-					$errCode = [Win32]::GetLastError()
-					Write-Host "SystemParametersInfo failed. Error Code: $errCode"
-					exit $errCode
-				}
-				
-				Write-Host "Success: Wallpaper changed to $wallpaperPath"
-				exit 0
-			} catch {
-				Write-Host "PowerShell Error: $($_.Exception.Message)"
-				exit 1
-			}`, normalizedPath)
-
-		cmd = exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript)
-	} else if currentOS == "linux" {
-		fmt.Println("OS is Linux")
-		imageURI := "file://" + absolutePath
-		// fmt.Printf("%s\n", absolutePath)
-		// cmdLight := exec.Command("gsettings", "set", "org.gnome.desktop.background", "picture-uri", imageURI)
-		// errcmd := cmdLight.Run()
-
-		// cmd = exec.Command("gsettings", "set", "org.gnome.desktop.background", "picture-uri-dark", imageURI)
-		cmd = exec.Command("gsettings", "set", "org.cinnamon.desktop.background", "picture-uri", imageURI)
-	} else {
-		http.Error(w, "Unsupported OS: "+currentOS, http.StatusInternalServerError)
-		return
-	}
+	cmd = exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript)
 	if cmd == nil {
 		http.Error(w, "Failed to initialize command", http.StatusInternalServerError)
 		return
