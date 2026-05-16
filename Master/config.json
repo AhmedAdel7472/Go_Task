@@ -1,0 +1,5 @@
+[
+  { "IP": "127.0.0.1:9081", "Slave": 1, "Slave_Name": "Ahmed" },
+  { "IP": "127.0.0.1:9082", "Slave": 3, "Slave_Name": "Omar" },
+  { "IP": "127.0.0.1:9083", "Slave": 2, "Slave_Name": "HP" }
+]
